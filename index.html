@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>모던 알람 시계 - 멜로디 지원</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Noto+Sans+KR:wght@300;400;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        .clock-font {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .glass-morphism {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(15px);
+            border: 1px rgba(255, 255, 255, 0.1) solid;
+            border-radius: 2.5rem;
+        }
+
+        .alarm-card {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .alarm-card:hover {
+            transform: scale(1.02);
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        @keyframes alarm-flash {
+            0%, 100% { background-color: transparent; }
+            50% { background-color: rgba(99, 102, 241, 0.3); }
+        }
+
+        .ringing-active {
+            animation: alarm-flash 0.5s infinite;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(236, 72, 153, 0.3);
+            border-radius: 10px;
+        }
+
+        /* 멜로디에 맞춰 흔들리는 벨 */
+        @keyframes bell-ring {
+            0% { transform: rotate(0); }
+            10% { transform: rotate(20deg); }
+            20% { transform: rotate(-20deg); }
+            30% { transform: rotate(15deg); }
+            40% { transform: rotate(-15deg); }
+            50% { transform: rotate(10deg); }
+            60% { transform: rotate(-10deg); }
+            100% { transform: rotate(0); }
+        }
+        .animate-bell {
+            animation: bell-ring 1s infinite;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center p-4 transition-colors duration-300" id="main-body">
+
+    <!-- 오디오 권한 안내 -->
+    <div id="audio-hint" class="fixed top-4 left-1/2 -translate-x-1/2 bg-indigo-500/20 border border-indigo-500/50 text-indigo-200 px-6 py-2 rounded-full text-xs z-[60] flex items-center gap-2 shadow-lg backdrop-blur-md">
+        <i class="fas fa-music"></i>
+        <span>멜로디를 재생하려면 화면을 한 번 클릭해 주세요.</span>
+    </div>
+
+    <div class="glass-morphism w-full max-w-md p-8 shadow-2xl text-white relative z-10">
+        <!-- Header / Digital Clock -->
+        <div class="text-center mb-10">
+            <h1 class="text-xs uppercase tracking-[0.3em] text-indigo-400 font-black mb-3">Digital Pulse</h1>
+            <div id="current-time" class="clock-font text-6xl font-bold tracking-tighter drop-shadow-[0_0_15px_rgba(99,102,241,0.5)]">
+                00:00:00
+            </div>
+            <div id="current-date" class="text-slate-400 mt-3 text-sm font-light uppercase tracking-wide">
+                SYSTEM LOADING...
+            </div>
+        </div>
+
+        <!-- Alarm Input -->
+        <div class="space-y-4 mb-10">
+            <div class="relative group">
+                <input type="time" id="alarm-input" 
+                    class="w-full bg-slate-900/50 border border-slate-700 rounded-2xl px-6 py-4 text-2xl focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-white appearance-none">
+                <div class="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none group-focus-within:text-indigo-400">
+                    <i class="fas fa-clock"></i>
+                </div>
+            </div>
+            <button onclick="addAlarm()" 
+                class="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-4 rounded-2xl transition-all shadow-lg shadow-indigo-900/40 flex items-center justify-center gap-3 active:scale-[0.98]">
+                <i class="fas fa-plus-circle"></i> 알람 설정
+            </button>
+        </div>
+
+        <!-- Alarm List -->
+        <div>
+            <div class="flex justify-between items-end mb-4 px-1">
+                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Active Alarms</h2>
+                <span id="alarm-count" class="text-indigo-400 font-mono text-sm">0 ACTIVE</span>
+            </div>
+            <div id="alarm-list" class="space-y-3 max-h-56 overflow-y-auto pr-2 custom-scrollbar">
+                <div class="text-center py-10 text-slate-600 italic text-sm border-2 border-dashed border-slate-800 rounded-2xl">
+                    예약된 알람이 없습니다.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Alarm Modal -->
+    <div id="alarm-modal" class="fixed inset-0 bg-slate-950/95 backdrop-blur-xl flex items-center justify-center z-50 hidden p-6">
+        <div class="bg-slate-900 border border-indigo-500/50 rounded-[3rem] p-10 max-w-sm w-full text-center shadow-[0_0_100px_rgba(99,102,241,0.2)]">
+            <div class="relative inline-block mb-6">
+                <div class="absolute inset-0 bg-indigo-500 blur-3xl opacity-20 animate-pulse"></div>
+                <div class="relative text-indigo-500 text-7xl animate-bell">
+                    <i class="fas fa-bell"></i>
+                </div>
+            </div>
+            <h2 class="text-2xl font-black text-white mb-2 uppercase tracking-tight">좋은 아침이에요!</h2>
+            <p id="modal-time" class="text-5xl clock-font text-white mb-8 font-bold">00:00</p>
+            <button onclick="stopAlarm()" 
+                class="w-full bg-indigo-600 text-white font-black py-5 rounded-2xl shadow-2xl transition-all hover:bg-indigo-500 active:scale-95 text-xl">
+                알람 끄기
+            </button>
+        </div>
+    </div>
+
+    <script>
+        let alarms = [];
+        let audioCtx = null;
+        let isMelodyPlaying = false;
+        let melodyTimeout = null;
+
+        // 오디오 초기화
+        document.addEventListener('click', () => {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                document.getElementById('audio-hint').classList.add('opacity-0');
+                setTimeout(() => document.getElementById('audio-hint').style.display = 'none', 500);
+            }
+        });
+
+        // 멜로디 재생 엔진 (Web Audio API)
+        function playNote(freq, startTime, duration) {
+            if (!audioCtx) return;
+            
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = 'triangle'; // 부드러운 멜로디를 위해 triangle 파형 사용
+            osc.frequency.setValueAtTime(freq, startTime);
+
+            gain.gain.setValueAtTime(0, startTime);
+            gain.gain.linearRampToValueAtTime(0.2, startTime + 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            osc.start(startTime);
+            osc.stop(startTime + duration);
+        }
+
+        function playMelody() {
+            if (!isMelodyPlaying || !audioCtx) return;
+
+            const now = audioCtx.currentTime;
+            // 멜로디 음계 (Hz): 도(523), 미(659), 솔(783), 높은도(1046)
+            const notes = [523, 659, 783, 1046, 783, 659];
+            const tempo = 0.25;
+
+            notes.forEach((freq, i) => {
+                playNote(freq, now + (i * tempo), tempo * 0.8);
+            });
+
+            // 2초마다 멜로디 반복
+            melodyTimeout = setTimeout(playMelody, 2000);
+        }
+
+        function startAlarmSound() {
+            isMelodyPlaying = true;
+            playMelody();
+        }
+
+        function stopAlarmSound() {
+            isMelodyPlaying = false;
+            if (melodyTimeout) clearTimeout(melodyTimeout);
+        }
+
+        function updateClock() {
+            const now = new Date();
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+            const seconds = String(now.getSeconds()).padStart(2, '0');
+            
+            document.getElementById('current-time').textContent = `${hours}:${minutes}:${seconds}`;
+            
+            const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
+            document.getElementById('current-date').textContent = now.toLocaleDateString('ko-KR', options);
+
+            checkAlarms(hours, minutes);
+        }
+
+        function checkAlarms(h, m) {
+            const currentTime = `${h}:${m}`;
+            alarms.forEach((alarm) => {
+                if (alarm.time === currentTime && !alarm.triggered) {
+                    triggerAlarm(alarm.time);
+                    alarm.triggered = true;
+                }
+            });
+        }
+
+        function triggerAlarm(time) {
+            const modal = document.getElementById('alarm-modal');
+            const modalTime = document.getElementById('modal-time');
+            const body = document.getElementById('main-body');
+            
+            modalTime.textContent = time;
+            modal.classList.remove('hidden');
+            body.classList.add('ringing-active');
+            
+            startAlarmSound();
+        }
+
+        function stopAlarm() {
+            const modal = document.getElementById('alarm-modal');
+            const body = document.getElementById('main-body');
+            
+            modal.classList.add('hidden');
+            body.classList.remove('ringing-active');
+            
+            stopAlarmSound();
+        }
+
+        function addAlarm() {
+            const input = document.getElementById('alarm-input');
+            const time = input.value;
+
+            if (!time) return;
+            if (alarms.some(a => a.time === time)) return;
+
+            alarms.push({
+                time: time,
+                triggered: false,
+                id: Date.now()
+            });
+
+            input.value = '';
+            renderAlarms();
+        }
+
+        function deleteAlarm(id) {
+            alarms = alarms.filter(a => a.id !== id);
+            renderAlarms();
+        }
+
+        function renderAlarms() {
+            const list = document.getElementById('alarm-list');
+            const count = document.getElementById('alarm-count');
+            count.textContent = `${alarms.length} ACTIVE`;
+
+            if (alarms.length === 0) {
+                list.innerHTML = '<div class="text-center py-10 text-slate-600 italic text-sm border-2 border-dashed border-slate-800 rounded-2xl">예약된 알람이 없습니다.</div>';
+                return;
+            }
+
+            alarms.sort((a, b) => a.time.localeCompare(b.time));
+
+            list.innerHTML = alarms.map(alarm => `
+                <div class="alarm-card flex justify-between items-center bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-xl">
+                    <div class="flex items-center gap-4">
+                        <div class="w-2 h-2 rounded-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.8)]"></div>
+                        <span class="clock-font text-2xl font-bold text-white tracking-tight">${alarm.time}</span>
+                    </div>
+                    <button onclick="deleteAlarm(${alarm.id})" class="text-slate-500 hover:text-rose-500 transition-colors p-2 text-lg">
+                        <i class="fas fa-minus-circle"></i>
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        setInterval(updateClock, 1000);
+        updateClock();
+    </script>
+</body>
+</html>
